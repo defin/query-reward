@@ -7,7 +7,7 @@ from pathlib import Path
 
 import sqlglot
 
-from . import db, mutations, scorer, templates
+from . import candidates, db, mutations, scorer, templates
 
 DATASET_PATH = Path("data") / "dataset.jsonl"
 SPLIT_PATH = Path("data") / "split.json"
@@ -38,6 +38,9 @@ def main(argv=None):
     train_command.add_argument("--epochs", type=int, default=EPOCHS)
     train_command.add_argument("--weights-dir", type=Path, default=scorer.WEIGHTS_DIR)
     train_command.add_argument("--scores-path", type=Path, default=scorer.PUBLISHED_SCORES_PATH)
+    commands.add_parser(
+        "record", help="generate and save eight candidates for every held-out question (live API calls)"
+    )
     args = parser.parse_args(argv)
 
     if args.command == "build-db":
@@ -47,6 +50,37 @@ def main(argv=None):
         make_dataset()
     elif args.command == "train":
         train(args.epochs, args.weights_dir, args.scores_path)
+    elif args.command == "record":
+        record()
+
+
+def held_out_examples():
+    """The examples of the held-out templates, found by their template field."""
+    held_out = set(json.loads(SPLIT_PATH.read_text(encoding="utf-8")))
+    with DATASET_PATH.open(encoding="utf-8") as f:
+        return [e for e in map(json.loads, f) if e["template"] in held_out]
+
+
+def record():
+    """Record the candidates, then count those that, with their question,
+    are longer than the scorer's input and would be cut."""
+    rows = candidates.record([(e["template"], e["question"]) for e in held_out_examples()])
+    print(f"wrote {sum(len(r['candidates']) for r in rows)} candidates for {len(rows)} questions "
+          f"to {candidates.RECORDING_PATH} ({candidates.MODEL}, temperature {candidates.TEMPERATURE})")
+
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(scorer.WEIGHTS_DIR)
+    lengths = [
+        (len(tokenizer(r["question"], scorer.canonical(c))["input_ids"]), r["question"])
+        for r in rows
+        for c in r["candidates"]
+    ]
+    over = [(n, q) for n, q in lengths if n > scorer.MAX_TOKENS]
+    print(f"candidates longer than {scorer.MAX_TOKENS} tokens with their question: {len(over)} of {len(lengths)}; "
+          f"longest {max(n for n, _ in lengths)}")
+    for n, q in over:
+        print(f"  {n} tokens: {q}")
 
 
 def _usable(result):

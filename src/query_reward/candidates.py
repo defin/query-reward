@@ -1,0 +1,98 @@
+"""Candidate queries: the Claude API call, saving a recording, and replay."""
+
+import json
+import os
+from pathlib import Path
+
+from . import db
+
+MODEL = "claude-haiku-5-5"
+TEMPERATURE = 1.0
+MAX_TOKENS = 1024
+N = 8
+API_KEY_VARIABLE = "QUERY_REWARD_API_KEY"
+RECORDING_PATH = Path("data") / "candidates.jsonl"
+
+PROMPT = f"""You write one SQLite query that answers a question about the sales of a cash register.
+
+The database schema:
+{db.SCHEMA}
+One row of receipts is one sale rung up. One row of sales is one line on a receipt. One row of categories is one category key on the register.
+
+Prices are in whole cents, and results stay in cents. An hour is an integer from 0 to 23.
+
+Answer with one SQLite SELECT statement and nothing else."""
+
+
+class NoCandidates(Exception):
+    """The recording has no candidates for a question."""
+
+
+def _client():
+    """The API client, with the key passed explicitly; never ANTHROPIC_API_KEY."""
+    key = os.environ.get(API_KEY_VARIABLE)
+    if not key:
+        raise SystemExit(f"{API_KEY_VARIABLE} is not set; live generation needs it")
+    import anthropic
+
+    return anthropic.Anthropic(api_key=key)
+
+
+def _ask(client, question):
+    message = client.messages.create(
+        model=MODEL,
+        max_tokens=MAX_TOKENS,
+        temperature=TEMPERATURE,
+        system=PROMPT,
+        messages=[{"role": "user", "content": question}],
+    )
+    return "".join(block.text for block in message.content if block.type == "text").strip()
+
+
+def generate(question, n=N):
+    """n candidates for the question, from the API."""
+    client = _client()
+    return [_ask(client, question) for _ in range(n)]
+
+
+def record(questions, path=RECORDING_PATH):
+    """Generate N candidates for every question and save them, one row a question."""
+    path = Path(path)
+    if path.exists():
+        raise SystemExit(f"{path} already exists; move it aside to record again")
+    client = _client()
+    rows = []
+    for number, (template, question) in enumerate(questions, start=1):
+        candidates = [_ask(client, question) for _ in range(N)]
+        rows.append(
+            {
+                "template": template,
+                "question": question,
+                "model": MODEL,
+                "temperature": TEMPERATURE,
+                "candidates": candidates,
+            }
+        )
+        print(f"{number}/{len(questions)} recorded", flush=True)
+    with path.open("w", encoding="utf-8") as out:
+        for row in rows:
+            out.write(json.dumps(row) + "\n")
+    return rows
+
+
+def _recording(path=RECORDING_PATH):
+    with Path(path).open(encoding="utf-8") as f:
+        return {row["question"]: row for row in map(json.loads, f)}
+
+
+def replay(question, n=N, path=RECORDING_PATH):
+    """The first n recorded candidates for the question; no API call."""
+    row = _recording(path).get(question)
+    if row is None:
+        raise NoCandidates(f"no recorded candidates for: {question} (generate them live with --live)")
+    return row["candidates"][:n]
+
+
+def get(question, n=N, live=False):
+    """n candidates: replayed from the recording, or generated live."""
+    return generate(question, n) if live else replay(question, n)
