@@ -7,7 +7,7 @@ from pathlib import Path
 
 import sqlglot
 
-from . import candidates, db, mutations, scorer, templates
+from . import agent, candidates, db, mutations, scorer, templates
 
 DATASET_PATH = Path("data") / "dataset.jsonl"
 SPLIT_PATH = Path("data") / "split.json"
@@ -41,6 +41,10 @@ def main(argv=None):
     commands.add_parser(
         "record", help="generate and save eight candidates for every held-out question (live API calls)"
     )
+    ask_command = commands.add_parser("ask", help="answer one question: candidates, scores, selected SQL, answer")
+    ask_command.add_argument("question")
+    ask_command.add_argument("--n", type=int, default=candidates.N, help="number of candidates (default 8)")
+    ask_command.add_argument("--live", action="store_true", help="generate candidates live instead of replaying")
     args = parser.parse_args(argv)
 
     if args.command == "build-db":
@@ -52,6 +56,26 @@ def main(argv=None):
         train(args.epochs, args.weights_dir, args.scores_path)
     elif args.command == "record":
         record()
+    elif args.command == "ask":
+        ask(args.question, args.n, args.live)
+
+
+def ask(question, n, live):
+    try:
+        result = agent.ask(question, n, live)
+    except candidates.NoCandidates as missing:
+        raise SystemExit(str(missing))
+    print(f"question: {question}")
+    print("candidates (score, query):")
+    for number, candidate in enumerate(result["candidates"], start=1):
+        print(f"  {number}  {candidate['score']:.4f}  {' '.join(candidate['sql'].split())}")
+    print(f"selected: candidate {result['selected'] + 1}")
+    print(result["sql"])
+    if result["error"]:
+        print(result["error"])
+        return
+    print(f"rows: {json.dumps(result['rows'])}")
+    print(f"answer: {result['answer']}" if result["answer"] else f"note: {result['note']}")
 
 
 def held_out_examples():
