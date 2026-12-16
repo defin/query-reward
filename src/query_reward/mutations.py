@@ -16,7 +16,10 @@ def _parse(sql):
 
 
 def _write(tree):
-    return tree.sql(dialect="sqlite")
+    # Written, parsed and written again: an edited tree can write differently
+    # from its own parse (a join without its condition writes as a comma join,
+    # which parses back as CROSS JOIN), and the stored text must be canonical.
+    return _parse(tree.sql(dialect="sqlite")).sql(dialect="sqlite")
 
 
 def _conditions(tree):
