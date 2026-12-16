@@ -13,7 +13,7 @@ WEIGHTS_DIR = Path("weights")
 WEIGHTS_URL = (
     "https://git.home.tempinfo.net/defin/query-reward/releases/download/weights-1/query-reward-weights.tar"
 )
-WEIGHTS_SHA256 = None  # recorded when the trained weights are published
+WEIGHTS_SHA256 = "ee5616f1f0854c58469b2768d96585c4a28047cd036f0e7c81c9a13865a4c06a"
 PUBLISHED_SCORES_PATH = Path("data") / "published_scores.jsonl"
 
 
