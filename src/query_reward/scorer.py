@@ -1,4 +1,6 @@
 import hashlib
+import shutil
+import sys
 import tarfile
 import urllib.request
 from pathlib import Path
@@ -41,7 +43,15 @@ def fetch(directory=WEIGHTS_DIR):
         raise SystemExit("no published weights are recorded yet")
     directory = Path(directory)
     archive = directory.with_name(directory.name + ".tar")
-    urllib.request.urlretrieve(WEIGHTS_URL, archive)
+    try:
+        with urllib.request.urlopen(WEIGHTS_URL) as response, open(archive, "wb") as out:
+            size = response.headers.get("Content-Length")
+            about = f" ({int(size) / 1e6:.0f} MB)" if size else ""
+            print(f"downloading the scorer weights{about} from {WEIGHTS_URL}", file=sys.stderr, flush=True)
+            shutil.copyfileobj(response, out, 1 << 20)
+    except BaseException:
+        archive.unlink(missing_ok=True)
+        raise
     digest = _sha256(archive)
     if digest != WEIGHTS_SHA256:
         archive.unlink()
