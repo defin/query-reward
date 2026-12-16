@@ -32,7 +32,12 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("build-db", help="build the seeded SQLite database from the fixed seed")
     commands.add_parser("make-dataset", help="generate the dataset and the split, and print kept and dropped counts")
-    commands.add_parser("train", help="fine-tune the scorer on the training templates and publish its held-out scores")
+    train_command = commands.add_parser(
+        "train", help="fine-tune the scorer on the training templates and publish its held-out scores"
+    )
+    train_command.add_argument("--epochs", type=int, default=EPOCHS)
+    train_command.add_argument("--weights-dir", type=Path, default=scorer.WEIGHTS_DIR)
+    train_command.add_argument("--scores-path", type=Path, default=scorer.PUBLISHED_SCORES_PATH)
     args = parser.parse_args(argv)
 
     if args.command == "build-db":
@@ -41,7 +46,7 @@ def main(argv=None):
     elif args.command == "make-dataset":
         make_dataset()
     elif args.command == "train":
-        train()
+        train(args.epochs, args.weights_dir, args.scores_path)
 
 
 def _usable(result):
@@ -151,7 +156,7 @@ def _split(examples):
             return held_out
 
 
-def train():
+def train(epochs=EPOCHS, weights_dir=scorer.WEIGHTS_DIR, scores_path=scorer.PUBLISHED_SCORES_PATH):
     """Fine-tune DistilBERT on pairs from the training templates, save the
     weights, and write the held-out pairs' scores from the saved weights."""
     import torch
@@ -170,7 +175,7 @@ def train():
         for bad in e["sql_bad"]
     ]
     batches = (len(pairs) + PAIRS_PER_BATCH - 1) // PAIRS_PER_BATCH
-    print(f"{len(pairs)} training pairs, {batches} batches an epoch, {EPOCHS} epochs, "
+    print(f"{len(pairs)} training pairs, {batches} batches an epoch, {epochs} epochs, "
           f"{torch.get_num_threads()} threads")
 
     tokenizer = AutoTokenizer.from_pretrained(scorer.BASE_MODEL)
@@ -179,7 +184,7 @@ def train():
     model.train()
 
     start = time.monotonic()
-    for epoch in range(1, EPOCHS + 1):
+    for epoch in range(1, epochs + 1):
         rng.shuffle(pairs)
         total = 0.0
         for number, i in enumerate(range(0, len(pairs), PAIRS_PER_BATCH), start=1):
@@ -203,12 +208,12 @@ def train():
                       f"{time.monotonic() - start:.0f}s", flush=True)
         print(f"epoch {epoch}: mean loss {total / len(pairs):.4f}", flush=True)
 
-    model.save_pretrained(scorer.WEIGHTS_DIR)
-    tokenizer.save_pretrained(scorer.WEIGHTS_DIR)
-    print(f"saved weights to {scorer.WEIGHTS_DIR}")
+    model.save_pretrained(weights_dir)
+    tokenizer.save_pretrained(weights_dir)
+    print(f"saved weights to {weights_dir}")
 
-    trained = scorer.Scorer(scorer.WEIGHTS_DIR)
-    with scorer.PUBLISHED_SCORES_PATH.open("w", encoding="utf-8") as out:
+    trained = scorer.Scorer(weights_dir)
+    with Path(scores_path).open("w", encoding="utf-8") as out:
         for e in examples:
             if e["template"] not in held_out:
                 continue
@@ -221,4 +226,4 @@ def train():
                 "scores_bad": [round(trained.score(e["question"], bad), 4) for bad in e["sql_bad"]],
             }
             out.write(json.dumps(row) + "\n")
-    print(f"wrote held-out scores to {scorer.PUBLISHED_SCORES_PATH}, {time.monotonic() - start:.0f}s in all")
+    print(f"wrote held-out scores to {scores_path}, {time.monotonic() - start:.0f}s in all")
