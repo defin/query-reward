@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 
 from . import db
@@ -31,6 +32,19 @@ class NoCandidates(Exception):
     """The recording has no candidates for a question."""
 
 
+# A fenced code block: a line opening with three backticks (and any language
+# name), the text, and the closing three backticks.
+_FENCED_BLOCK = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
+
+
+def unwrap(response):
+    """The candidate query in a response. If the response contains exactly one
+    fenced code block, the text inside it, whatever surrounds it; with no fence
+    or more than one, the response as is."""
+    blocks = _FENCED_BLOCK.findall(response)
+    return blocks[0].strip() if len(blocks) == 1 else response
+
+
 def _client():
     """The API client, with the key passed explicitly; never ANTHROPIC_API_KEY."""
     key = os.environ.get(API_KEY_VARIABLE)
@@ -52,13 +66,14 @@ def _ask(client, question):
 
 
 def generate(question, n=N):
-    """n candidates for the question, from the API."""
+    """n candidates for the question, from the API, unwrapped."""
     client = _client()
-    return [_ask(client, question) for _ in range(n)]
+    return [unwrap(_ask(client, question)) for _ in range(n)]
 
 
 def record(questions, path=RECORDING_PATH):
-    """Generate N candidates for every question and save them, one row a question."""
+    """Generate N candidates for every question and save them, one row a question.
+    The recording keeps each response as returned; unwrap() is applied on replay."""
     path = Path(path)
     if path.exists():
         raise SystemExit(f"{path} already exists; move it aside to record again")
@@ -88,11 +103,11 @@ def _recording(path=RECORDING_PATH):
 
 
 def replay(question, n=N, path=RECORDING_PATH):
-    """The first n recorded candidates for the question; no API call."""
+    """The first n recorded candidates for the question, unwrapped; no API call."""
     row = _recording(path).get(question)
     if row is None:
         raise NoCandidates(f"no recorded candidates for: {question} (generate them live with --live)")
-    return row["candidates"][:n]
+    return [unwrap(response) for response in row["candidates"][:n]]
 
 
 def get(question, n=N, live=False):
