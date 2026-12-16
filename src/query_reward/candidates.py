@@ -57,12 +57,15 @@ def _client():
     return anthropic.Anthropic(api_key=key)
 
 
-def _ask(client, question):
+def _ask(client, question, effort=None):
+    """One response; effort (low, medium, high, xhigh, max) is sent only when given."""
+    extra = {"output_config": {"effort": effort}} if effort is not None else {}
     message = client.messages.create(
         model=MODEL,
         max_tokens=MAX_TOKENS,
         system=PROMPT,
         messages=[{"role": "user", "content": question}],
+        **extra,
     )
     return "".join(block.text for block in message.content if block.type == "text").strip()
 
@@ -73,22 +76,24 @@ def generate(question, n=N):
     return [unwrap(_ask(client, question)) for _ in range(n)]
 
 
-def record(questions, path=RECORDING_PATH):
+def record(questions, path=RECORDING_PATH, effort=None):
     """Generate N candidates for every question and save them, one row a question.
-    The recording keeps each response as returned; unwrap() is applied on replay."""
+    The recording keeps each response as returned; unwrap() is applied on replay.
+    effort is saved with every row; None means it was not set."""
     path = Path(path)
     if path.exists():
         raise SystemExit(f"{path} already exists; move it aside to record again")
     client = _client()
     rows = []
     for number, (template, question) in enumerate(questions, start=1):
-        candidates = [_ask(client, question) for _ in range(N)]
+        candidates = [_ask(client, question, effort) for _ in range(N)]
         rows.append(
             {
                 "template": template,
                 "question": question,
                 "model": MODEL,
                 "temperature": TEMPERATURE,
+                "effort": effort,
                 "candidates": candidates,
             }
         )
@@ -112,6 +117,6 @@ def replay(question, n=N, path=RECORDING_PATH):
     return [unwrap(response) for response in row["candidates"][:n]]
 
 
-def get(question, n=N, live=False):
-    """n candidates: replayed from the recording, or generated live."""
-    return generate(question, n) if live else replay(question, n)
+def get(question, n=N, live=False, path=RECORDING_PATH):
+    """n candidates: replayed from the recording at path, or generated live."""
+    return generate(question, n) if live else replay(question, n, path)

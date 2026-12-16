@@ -38,9 +38,13 @@ def main(argv=None):
     train_command.add_argument("--epochs", type=int, default=EPOCHS)
     train_command.add_argument("--weights-dir", type=Path, default=scorer.WEIGHTS_DIR)
     train_command.add_argument("--scores-path", type=Path, default=scorer.PUBLISHED_SCORES_PATH)
-    commands.add_parser(
+    record_command = commands.add_parser(
         "record", help="generate and save eight candidates for every held-out question (live API calls)"
     )
+    record_command.add_argument("--effort", choices=["low", "medium", "high", "xhigh", "max"], default=None,
+                                help="the model's effort; not set by default")
+    record_command.add_argument("--output", type=Path, default=candidates.RECORDING_PATH,
+                                help=f"where to save the recording (default {candidates.RECORDING_PATH})")
     ask_command = commands.add_parser("ask", help="answer one question: candidates, scores, selected SQL, answer")
     ask_command.add_argument("question")
     ask_command.add_argument("--n", type=int, default=candidates.N, help="number of candidates (default 8)")
@@ -58,7 +62,7 @@ def main(argv=None):
     elif args.command == "train":
         train(args.epochs, args.weights_dir, args.scores_path)
     elif args.command == "record":
-        record()
+        record(args.output, args.effort)
     elif args.command == "ask":
         ask(args.question, args.n, args.live)
     elif args.command == "eval":
@@ -92,12 +96,12 @@ def held_out_examples():
         return [e for e in map(json.loads, f) if e["template"] in held_out]
 
 
-def record():
+def record(path=candidates.RECORDING_PATH, effort=None):
     """Record the candidates, then count those that, with their question,
     are longer than the scorer's input and would be cut."""
-    rows = candidates.record([(e["template"], e["question"]) for e in held_out_examples()])
+    rows = candidates.record([(e["template"], e["question"]) for e in held_out_examples()], path, effort)
     print(f"wrote {sum(len(r['candidates']) for r in rows)} candidates for {len(rows)} questions "
-          f"to {candidates.RECORDING_PATH} ({candidates.MODEL}, temperature {candidates.TEMPERATURE})")
+          f"to {path} ({candidates.MODEL}, temperature {candidates.TEMPERATURE}, effort {effort})")
 
     from transformers import AutoTokenizer
 

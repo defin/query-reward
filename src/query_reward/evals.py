@@ -3,6 +3,7 @@
 import argparse
 import random
 from collections import Counter
+from pathlib import Path
 
 import sqlglot
 
@@ -25,10 +26,10 @@ def _is_correct(con, sql, good, ordered):
     return db.same_result(good, got, ordered)
 
 
-def evaluate(questions=QUESTIONS, n=candidates.N, live=False):
+def evaluate(questions=QUESTIONS, n=candidates.N, live=False, recording=candidates.RECORDING_PATH):
     """Evaluate the held-out questions chosen with the fixed seed (all of them
-    if there are fewer). Returns pair counts per failure type and one record
-    per question."""
+    if there are fewer), replaying candidates from recording. Returns pair
+    counts per failure type and one record per question."""
     if not db.DB_PATH.exists():
         db.build()
     the_scorer = scorer.load()
@@ -50,9 +51,11 @@ def evaluate(questions=QUESTIONS, n=candidates.N, live=False):
                 if good_score > round(the_scorer.score(question, bad), 4):
                     wins[failure_type] += 1
 
-            result = agent.select_and_run(question, n, live, the_scorer)
+            result = agent.select_and_run(question, n, live, the_scorer, recording)
             ran = result["error"] is None
-            recorded_correct = [_is_correct(con, sql, good, ordered) for sql in candidates.replay(question, n)]
+            recorded_correct = [
+                _is_correct(con, sql, good, ordered) for sql in candidates.replay(question, n, recording)
+            ]
             records.append(
                 {
                     "template": example["template"],
@@ -91,5 +94,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="run_evals.py")
     parser.add_argument("--n", type=int, default=QUESTIONS, help="number of held-out questions to evaluate")
     parser.add_argument("--live", action="store_true", help="generate candidates live instead of replaying")
+    parser.add_argument("--recording", type=Path, default=candidates.RECORDING_PATH,
+                        help=f"the recorded candidates to replay (default {candidates.RECORDING_PATH})")
     args = parser.parse_args(argv)
-    report(evaluate(args.n, live=args.live))
+    report(evaluate(args.n, live=args.live, recording=args.recording))
