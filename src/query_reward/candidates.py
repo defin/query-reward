@@ -7,7 +7,10 @@ from pathlib import Path
 from . import db
 
 MODEL = "claude-haiku-5-5"
-TEMPERATURE = 1.0
+# The model's temperature cannot be set: the SDK has no temperature parameter,
+# and the API rejects every value but 1.0 as deprecated for this model. None
+# is saved with the recording to say it was not set.
+TEMPERATURE = None
 MAX_TOKENS = 1024
 N = 8
 API_KEY_VARIABLE = "QUERY_REWARD_API_KEY"
@@ -42,7 +45,6 @@ def _ask(client, question):
     message = client.messages.create(
         model=MODEL,
         max_tokens=MAX_TOKENS,
-        temperature=TEMPERATURE,
         system=PROMPT,
         messages=[{"role": "user", "content": question}],
     )
