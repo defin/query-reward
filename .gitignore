@@ -1,1 +1,3 @@
 data/register.sqlite
+weights/
+weights.tar

@@ -8,7 +8,7 @@ tried; only the wrong-filter edits have more than one.
 import sqlglot
 from sqlglot import exp
 
-from . import db, templates
+from . import db, scorer, templates
 
 
 def _parse(sql):
@@ -16,10 +16,10 @@ def _parse(sql):
 
 
 def _write(tree):
-    # Written, parsed and written again: an edited tree can write differently
+    # Written, then put in canonical form: an edited tree can write differently
     # from its own parse (a join without its condition writes as a comma join,
     # which parses back as CROSS JOIN), and the stored text must be canonical.
-    return _parse(tree.sql(dialect="sqlite")).sql(dialect="sqlite")
+    return scorer.canonical(tree.sql(dialect="sqlite"))
 
 
 def _conditions(tree):

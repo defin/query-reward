@@ -1,17 +1,23 @@
 import argparse
 import json
 import random
+import time
 from collections import Counter
 from pathlib import Path
 
 import sqlglot
 
-from . import db, mutations, templates
+from . import db, mutations, scorer, templates
 
 DATASET_PATH = Path("data") / "dataset.jsonl"
 SPLIT_PATH = Path("data") / "split.json"
 MIN_EXAMPLES = 200
 HELD_OUT_TEMPLATES = 9
+
+EPOCHS = 3
+PAIRS_PER_BATCH = 16
+LEARNING_RATE = 2e-5
+TRAIN_SEED = 2025
 FAILURE_TYPES = (
     ("missing_filter", mutations.missing_filter),
     ("wrong_aggregation", mutations.wrong_aggregation),
@@ -26,6 +32,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("build-db", help="build the seeded SQLite database from the fixed seed")
     commands.add_parser("make-dataset", help="generate the dataset and the split, and print kept and dropped counts")
+    commands.add_parser("train", help="fine-tune the scorer on the training templates and publish its held-out scores")
     args = parser.parse_args(argv)
 
     if args.command == "build-db":
@@ -33,6 +40,8 @@ def main(argv=None):
         print(f"{db.DB_PATH}: {receipts} receipts, {lines} sales lines")
     elif args.command == "make-dataset":
         make_dataset()
+    elif args.command == "train":
+        train()
 
 
 def _usable(result):
@@ -140,3 +149,76 @@ def _split(examples):
         held_out = sorted(rng.sample(numbers, HELD_OUT_TEMPLATES))
         if wanted <= set().union(*(types_by_template.get(n, set()) for n in held_out)):
             return held_out
+
+
+def train():
+    """Fine-tune DistilBERT on pairs from the training templates, save the
+    weights, and write the held-out pairs' scores from the saved weights."""
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+    torch.manual_seed(TRAIN_SEED)
+    rng = random.Random(TRAIN_SEED)
+
+    held_out = set(json.loads(SPLIT_PATH.read_text(encoding="utf-8")))
+    with DATASET_PATH.open(encoding="utf-8") as f:
+        examples = [json.loads(line) for line in f]
+    pairs = [
+        (e["question"], scorer.canonical(e["sql_good"]), scorer.canonical(bad))
+        for e in examples
+        if e["template"] not in held_out
+        for bad in e["sql_bad"]
+    ]
+    batches = (len(pairs) + PAIRS_PER_BATCH - 1) // PAIRS_PER_BATCH
+    print(f"{len(pairs)} training pairs, {batches} batches an epoch, {EPOCHS} epochs, "
+          f"{torch.get_num_threads()} threads")
+
+    tokenizer = AutoTokenizer.from_pretrained(scorer.BASE_MODEL)
+    model = AutoModelForSequenceClassification.from_pretrained(scorer.BASE_MODEL, num_labels=1)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
+    model.train()
+
+    start = time.monotonic()
+    for epoch in range(1, EPOCHS + 1):
+        rng.shuffle(pairs)
+        total = 0.0
+        for number, i in enumerate(range(0, len(pairs), PAIRS_PER_BATCH), start=1):
+            batch = pairs[i : i + PAIRS_PER_BATCH]
+            inputs = tokenizer(
+                [question for question, _, _ in batch] * 2,
+                [good for _, good, _ in batch] + [bad for _, _, bad in batch],
+                truncation=True,
+                max_length=scorer.MAX_TOKENS,
+                padding=True,
+                return_tensors="pt",
+            )
+            scores = model(**inputs).logits[:, 0]
+            loss = -torch.nn.functional.logsigmoid(scores[: len(batch)] - scores[len(batch) :]).mean()
+            loss.backward()
+            optimizer.step()
+            optimizer.zero_grad()
+            total += loss.item() * len(batch)
+            if number % 10 == 0 or number == batches:
+                print(f"epoch {epoch} batch {number}/{batches}: loss {loss.item():.4f}, "
+                      f"{time.monotonic() - start:.0f}s", flush=True)
+        print(f"epoch {epoch}: mean loss {total / len(pairs):.4f}", flush=True)
+
+    model.save_pretrained(scorer.WEIGHTS_DIR)
+    tokenizer.save_pretrained(scorer.WEIGHTS_DIR)
+    print(f"saved weights to {scorer.WEIGHTS_DIR}")
+
+    trained = scorer.Scorer(scorer.WEIGHTS_DIR)
+    with scorer.PUBLISHED_SCORES_PATH.open("w", encoding="utf-8") as out:
+        for e in examples:
+            if e["template"] not in held_out:
+                continue
+            row = {
+                "template": e["template"],
+                "question": e["question"],
+                "sql_good": e["sql_good"],
+                "score_good": round(trained.score(e["question"], e["sql_good"]), 4),
+                "sql_bad": e["sql_bad"],
+                "scores_bad": [round(trained.score(e["question"], bad), 4) for bad in e["sql_bad"]],
+            }
+            out.write(json.dumps(row) + "\n")
+    print(f"wrote held-out scores to {scorer.PUBLISHED_SCORES_PATH}, {time.monotonic() - start:.0f}s in all")
