@@ -1,5 +1,7 @@
 import random
 import sqlite3
+import time
+from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -75,3 +77,54 @@ def build(path=DB_PATH):
     finally:
         con.close()
     return len(receipts), len(sales)
+
+
+QUERY_SECONDS = 30
+_ALLOWED_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
+
+
+class QueryFailed(Exception):
+    """A query raised an error, was refused, or ran past the time limit."""
+
+
+def connect_read_only(path=DB_PATH):
+    """Open the database read-only; anything but a SELECT is refused."""
+    con = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True)
+    con.set_authorizer(
+        lambda action, *_: sqlite3.SQLITE_OK if action in _ALLOWED_ACTIONS else sqlite3.SQLITE_DENY
+    )
+    return con
+
+
+def run_query(con, sql, seconds=QUERY_SECONDS):
+    """Run one SELECT; return (number of columns, rows)."""
+    deadline = time.monotonic() + seconds
+    con.set_progress_handler(lambda: time.monotonic() > deadline, 10000)
+    try:
+        cursor = con.execute(sql)
+        rows = cursor.fetchall()
+    except sqlite3.Error as error:
+        raise QueryFailed(str(error)) from error
+    finally:
+        con.set_progress_handler(None, 0)
+    return len(cursor.description), rows
+
+
+def _rounded(row):
+    return tuple(
+        round(value, 2) if isinstance(value, (int, float)) and not isinstance(value, bool) else value
+        for value in row
+    )
+
+
+def same_result(a, b, ordered):
+    """Same number of columns and same rows, matched by position, numbers to two decimals.
+    Row order counts only when ordered is true."""
+    (a_columns, a_rows), (b_columns, b_rows) = a, b
+    if a_columns != b_columns:
+        return False
+    a_rows = [_rounded(row) for row in a_rows]
+    b_rows = [_rounded(row) for row in b_rows]
+    if ordered:
+        return a_rows == b_rows
+    return Counter(a_rows) == Counter(b_rows)
