@@ -65,6 +65,18 @@ class Period:
             return f"on {self.start.day} {self.start:%B %Y}"
         return f"in {self.start:%B %Y}"
 
+    def relative_words(self, today):
+        """The period as a person would say it on the given today, with no year:
+        the day before today is "yesterday", the month before today's is "last
+        month"; any other day is month and day, any other month its name."""
+        if self.kind == "day":
+            return "yesterday" if self.start == today - timedelta(days=1) else f"{self.start:%B} {self.start.day}"
+        last_month = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+        return "last month" if self.start == last_month else f"{self.start:%B}"
+
+    def resolves_to(self):
+        return f"{self.start:%Y-%m-%d}" if self.kind == "day" else f"{self.start:%Y-%m}"
+
 
 @dataclass(frozen=True)
 class Template:
