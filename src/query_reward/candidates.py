@@ -57,17 +57,49 @@ def _client():
     return anthropic.Anthropic(api_key=key)
 
 
-def _ask(client, question, effort=None):
+def _ask(client, question, effort=None, system=PROMPT):
     """One response; effort (low, medium, high, xhigh, max) is sent only when given."""
     extra = {"output_config": {"effort": effort}} if effort is not None else {}
     message = client.messages.create(
         model=MODEL,
         max_tokens=MAX_TOKENS,
-        system=PROMPT,
+        system=system,
         messages=[{"role": "user", "content": question}],
         **extra,
     )
     return "".join(block.text for block in message.content if block.type == "text").strip()
+
+
+REPHRASE_PROMPT = """Rephrase the question you are given the way a person would ask it in conversation. Keep every fact in it: the measure, the day or month, the register if there is one, and the ordering by hour where the question asks for it. You may drop hints in brackets and the words "in cents".
+
+Answer with the rephrased question and nothing else."""
+REPHRASED_PATH = Path("data") / "rephrased_questions.jsonl"
+
+
+def rephrase(questions, path=REPHRASED_PATH):
+    """Rephrase every (template, question) once and save the original and the
+    rephrasing side by side, one row a question."""
+    path = Path(path)
+    if path.exists():
+        raise SystemExit(f"{path} already exists; move it aside to rephrase again")
+    client = _client()
+    rows = []
+    for number, (template, question) in enumerate(questions, start=1):
+        rows.append(
+            {
+                "template": template,
+                "question": question,
+                "rephrased": _ask(client, question, system=REPHRASE_PROMPT),
+                "model": MODEL,
+                "temperature": TEMPERATURE,
+                "effort": None,
+            }
+        )
+        print(f"{number}/{len(questions)} rephrased", flush=True)
+    with path.open("w", encoding="utf-8") as out:
+        for row in rows:
+            out.write(json.dumps(row) + "\n")
+    return rows
 
 
 def generate(question, n=N):

@@ -45,6 +45,11 @@ def main(argv=None):
                                 help="the model's effort; not set by default")
     record_command.add_argument("--output", type=Path, default=candidates.RECORDING_PATH,
                                 help=f"where to save the recording (default {candidates.RECORDING_PATH})")
+    rephrase_command = commands.add_parser(
+        "rephrase", help="rephrase every held-out question once, conversationally (live API calls)"
+    )
+    rephrase_command.add_argument("--output", type=Path, default=candidates.REPHRASED_PATH,
+                                  help=f"where to save the pairs (default {candidates.REPHRASED_PATH})")
     ask_command = commands.add_parser("ask", help="answer one question: candidates, scores, selected SQL, answer")
     ask_command.add_argument("question")
     ask_command.add_argument("--n", type=int, default=candidates.N, help="number of candidates (default 8)")
@@ -63,6 +68,9 @@ def main(argv=None):
         train(args.epochs, args.weights_dir, args.scores_path)
     elif args.command == "record":
         record(args.output, args.effort)
+    elif args.command == "rephrase":
+        rows = candidates.rephrase([(e["template"], e["question"]) for e in held_out_examples()], args.output)
+        print(f"wrote {len(rows)} rephrased questions to {args.output}")
     elif args.command == "ask":
         ask(args.question, args.n, args.live)
     elif args.command == "eval":
