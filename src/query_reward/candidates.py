@@ -25,6 +25,8 @@ One row of receipts is one sale rung up. One row of sales is one line on a recei
 
 Prices are in whole cents, and results stay in cents. An hour is an integer from 0 to 23.
 
+Return only groups that have data. Do not add rows for groups with nothing in them, such as hours with no sales.
+
 Answer with one SQLite SELECT statement and nothing else."""
 
 
