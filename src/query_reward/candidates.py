@@ -99,43 +99,6 @@ def rephrase_again(templates, path=REPHRASED_PATH):
     return redone
 
 
-TODAY = "2025-09-01"
-RELATIVE_REPHRASE_PROMPT = """Rephrase the question you are given the way a person would ask it in conversation. The message gives the question and the words to use for its date. Use exactly those words for the date, and mention no year anywhere. Keep every other fact: the measure, the register if there is one, and the ordering by hour where the question asks for it. You may drop hints in brackets and the words "in cents".
-
-Answer with the rephrased question and nothing else."""
-RELATIVE_REPHRASED_PATH = Path("data") / "rephrased_relative_questions.jsonl"
-
-
-def rephrase_relative(entries, path=RELATIVE_REPHRASED_PATH):
-    """Rewrite every (template, question, date words, date) with the given date
-    words and no year, and save them side by side, one row a question."""
-    path = Path(path)
-    if path.exists():
-        raise SystemExit(f"{path} already exists; move it aside to rephrase again")
-    client = _client()
-    rows = []
-    for number, (template, question, words, resolves_to) in enumerate(entries, start=1):
-        message = f"Question: {question}\nWords for the date: {words}"
-        rows.append(
-            {
-                "template": template,
-                "question": question,
-                "today": TODAY,
-                "date_words": words,
-                "resolves_to": resolves_to,
-                "rephrased": _ask(client, message, system=RELATIVE_REPHRASE_PROMPT),
-                "model": MODEL,
-                "temperature": TEMPERATURE,
-                "effort": None,
-            }
-        )
-        print(f"{number}/{len(entries)} rephrased", flush=True)
-    with path.open("w", encoding="utf-8") as out:
-        for row in rows:
-            out.write(json.dumps(row) + "\n")
-    return rows
-
-
 def rephrase(questions, path=REPHRASED_PATH):
     """Rephrase every (template, question) once and save the original and the
     rephrasing side by side, one row a question."""

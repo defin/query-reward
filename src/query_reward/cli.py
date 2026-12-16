@@ -3,7 +3,6 @@ import json
 import random
 import re
 import time
-from datetime import date
 from collections import Counter
 from pathlib import Path
 
@@ -56,12 +55,6 @@ def main(argv=None):
                                   help=f"where to save the pairs (default {candidates.REPHRASED_PATH})")
     rephrase_command.add_argument("--redo-hourly", action="store_true",
                                   help="rephrase the hourly questions in --output again, in place, with the hourly rule")
-    relative_command = commands.add_parser(
-        "rephrase-relative",
-        help=f"rephrase every held-out question with its date relative to {candidates.TODAY} (live API calls)",
-    )
-    relative_command.add_argument("--output", type=Path, default=candidates.RELATIVE_REPHRASED_PATH,
-                                  help=f"where to save them (default {candidates.RELATIVE_REPHRASED_PATH})")
     ask_command = commands.add_parser("ask", help="answer one question: candidates, scores, selected SQL, answer")
     ask_command.add_argument("question")
     ask_command.add_argument("--n", type=int, default=candidates.N, help="number of candidates (default 8)")
@@ -90,36 +83,12 @@ def main(argv=None):
     elif args.command == "rephrase":
         rows = candidates.rephrase([(e["template"], e["question"]) for e in held_out_examples()], args.output)
         print(f"wrote {len(rows)} rephrased questions to {args.output}")
-    elif args.command == "rephrase-relative":
-        rephrase_relative(args.output)
     elif args.command == "ask":
         ask(args.question, args.n, args.live)
     elif args.command == "eval":
         from . import evals  # evals imports this module
 
         evals.report(evals.evaluate(args.n, live=args.live))
-
-
-YEAR = re.compile(r"\b(19|20)\d\d\b")
-
-
-def rephrase_relative(path):
-    """Rewrite the held-out questions with relative dates, then check by code
-    that no year appears and that the date words are used."""
-    today = date.fromisoformat(candidates.TODAY)
-    fills = {fill.question(): fill for fill in templates.fills()}
-    entries = [
-        (e["template"], e["question"], fills[e["question"]].period.relative_words(today),
-         fills[e["question"]].period.resolves_to())
-        for e in held_out_examples()
-    ]
-    rows = candidates.rephrase_relative(entries, path)
-    print(f"wrote {len(rows)} rephrased questions to {path}")
-    with_year = [r for r in rows if YEAR.search(r["rephrased"])]
-    without_words = [r for r in rows if r["date_words"].lower() not in r["rephrased"].lower()]
-    print(f"check: {len(with_year)} contain a year; {len(without_words)} do not use their date words")
-    for r in with_year + without_words:
-        print(f"  {r['rephrased']}")
 
 
 def ask(question, n, live):
