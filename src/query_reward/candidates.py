@@ -75,6 +75,30 @@ REPHRASE_PROMPT = """Rephrase the question you are given the way a person would 
 Answer with the rephrased question and nothing else."""
 REPHRASED_PATH = Path("data") / "rephrased_questions.jsonl"
 
+HOURLY_RULE = (
+    'Leave out the range of hours (such as "0 to 23"), but keep the request for the result in order of hour.'
+)
+HOURLY_REPHRASE_PROMPT = REPHRASE_PROMPT.replace(
+    "\n\nAnswer with", f" {HOURLY_RULE}\n\nAnswer with"
+)
+
+
+def rephrase_again(templates, path=REPHRASED_PATH):
+    """Rephrase again, in place, the rows of the given templates, with the
+    hourly rule added to the rephrasing prompt; the rule is saved with each."""
+    path = Path(path)
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    client = _client()
+    redone = []
+    for row in rows:
+        if row["template"] in templates:
+            row["rephrased"] = _ask(client, row["question"], system=HOURLY_REPHRASE_PROMPT)
+            row["rule"] = HOURLY_RULE
+            redone.append(row)
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    return redone
+
+
 TODAY = "2025-09-01"
 RELATIVE_REPHRASE_PROMPT = """Rephrase the question you are given the way a person would ask it in conversation. The message gives the question and the words to use for its date. Use exactly those words for the date, and mention no year anywhere. Keep every other fact: the measure, the register if there is one, and the ordering by hour where the question asks for it. You may drop hints in brackets and the words "in cents".
 
@@ -144,27 +168,32 @@ def generate(question, n=N):
     return [unwrap(_ask(client, question)) for _ in range(n)]
 
 
-def record(questions, path=RECORDING_PATH, effort=None):
+def record(questions, path=RECORDING_PATH, effort=None, asked=None):
     """Generate N candidates for every question and save them, one row a question.
     The recording keeps each response as returned; unwrap() is applied on replay.
-    effort is saved with every row; None means it was not set."""
+    effort is saved with every row; None means it was not set. asked maps a
+    question to the wording actually sent; such rows keep the original question,
+    so they map to its correct query, and save the wording as "asked"."""
     path = Path(path)
     if path.exists():
         raise SystemExit(f"{path} already exists; move it aside to record again")
     client = _client()
     rows = []
     for number, (template, question) in enumerate(questions, start=1):
-        candidates = [_ask(client, question, effort) for _ in range(N)]
-        rows.append(
+        sent = asked[question] if asked else question
+        candidates = [_ask(client, sent, effort) for _ in range(N)]
+        row = {"template": template, "question": question}
+        if asked:
+            row["asked"] = sent
+        row.update(
             {
-                "template": template,
-                "question": question,
                 "model": MODEL,
                 "temperature": TEMPERATURE,
                 "effort": effort,
                 "candidates": candidates,
             }
         )
+        rows.append(row)
         print(f"{number}/{len(questions)} recorded", flush=True)
     with path.open("w", encoding="utf-8") as out:
         for row in rows:
@@ -185,6 +214,14 @@ def replay(question, n=N, path=RECORDING_PATH):
     return [unwrap(response) for response in row["candidates"][:n]]
 
 
-def get(question, n=N, live=False, path=RECORDING_PATH):
-    """n candidates: replayed from the recording at path, or generated live."""
-    return generate(question, n) if live else replay(question, n, path)
+def asked(question, path=RECORDING_PATH):
+    """The wording the recording at path sent for the question: its "asked",
+    or the question itself."""
+    row = _recording(path).get(question)
+    return row.get("asked", question) if row else question
+
+
+def get(question, n=N, live=False, path=RECORDING_PATH, wording=None):
+    """n candidates: replayed from the recording at path, or generated live
+    for wording (the question itself if not given)."""
+    return generate(wording or question, n) if live else replay(question, n, path)

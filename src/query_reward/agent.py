@@ -20,12 +20,17 @@ def _answer(question, rows):
     return "".join(block.text for block in message.content if block.type == "text").strip()
 
 
-def select_and_run(question, n=candidates.N, live=False, the_scorer=None, recording=candidates.RECORDING_PATH):
+def select_and_run(
+    question, n=candidates.N, live=False, the_scorer=None, recording=candidates.RECORDING_PATH, wording=None
+):
     """Steps 1 to 4: every candidate with its score, the selected SQL, and its
-    result (number of columns and rows) or the reason it failed."""
-    found = candidates.get(question, n, live, recording)  # 1. get N candidates
+    result (number of columns and rows) or the reason it failed. wording is the
+    question as asked, if it differs; candidates are generated for it and scored
+    with it."""
+    asked = wording or question
+    found = candidates.get(question, n, live, recording, asked)  # 1. get N candidates
     the_scorer = the_scorer or scorer.load()
-    scores = [round(the_scorer.score(question, sql), 4) for sql in found]  # 2. score each
+    scores = [round(the_scorer.score(asked, sql), 4) for sql in found]  # 2. score each
     # 3. select the highest; on equal reported scores, the one generated first
     selected = max(range(len(found)), key=lambda i: (scores[i], -i))
     result = {

@@ -47,11 +47,15 @@ def main(argv=None):
                                 help="the model's effort; not set by default")
     record_command.add_argument("--output", type=Path, default=candidates.RECORDING_PATH,
                                 help=f"where to save the recording (default {candidates.RECORDING_PATH})")
+    record_command.add_argument("--questions", type=Path, default=None,
+                                help="a rephrased-questions file; each question is asked in its rephrased wording")
     rephrase_command = commands.add_parser(
         "rephrase", help="rephrase every held-out question once, conversationally (live API calls)"
     )
     rephrase_command.add_argument("--output", type=Path, default=candidates.REPHRASED_PATH,
                                   help=f"where to save the pairs (default {candidates.REPHRASED_PATH})")
+    rephrase_command.add_argument("--redo-hourly", action="store_true",
+                                  help="rephrase the hourly questions in --output again, in place, with the hourly rule")
     relative_command = commands.add_parser(
         "rephrase-relative",
         help=f"rephrase every held-out question with its date relative to {candidates.TODAY} (live API calls)",
@@ -75,7 +79,14 @@ def main(argv=None):
     elif args.command == "train":
         train(args.epochs, args.weights_dir, args.scores_path)
     elif args.command == "record":
-        record(args.output, args.effort)
+        record(args.output, args.effort, args.questions)
+    elif args.command == "rephrase" and args.redo_hourly:
+        hourly = {t.number for t in templates.TEMPLATES if t.measure in (5, 6)}
+        redone = candidates.rephrase_again(hourly, args.output)
+        print(f"rephrased {len(redone)} hourly questions again in {args.output}")
+        with_range = [r for r in redone if re.search(r"\b23\b", r["rephrased"])]
+        without_order = [r for r in redone if "order" not in r["rephrased"].lower()]
+        print(f"check: {len(with_range)} still give the hour range; {len(without_order)} do not say order")
     elif args.command == "rephrase":
         rows = candidates.rephrase([(e["template"], e["question"]) for e in held_out_examples()], args.output)
         print(f"wrote {len(rows)} rephrased questions to {args.output}")
@@ -136,10 +147,14 @@ def held_out_examples():
         return [e for e in map(json.loads, f) if e["template"] in held_out]
 
 
-def record(path=candidates.RECORDING_PATH, effort=None):
+def record(path=candidates.RECORDING_PATH, effort=None, questions=None):
     """Record the candidates, then count those that, with their question,
     are longer than the scorer's input and would be cut."""
-    rows = candidates.record([(e["template"], e["question"]) for e in held_out_examples()], path, effort)
+    asked = None
+    if questions:
+        with Path(questions).open(encoding="utf-8") as f:
+            asked = {row["question"]: row["rephrased"] for row in map(json.loads, f)}
+    rows = candidates.record([(e["template"], e["question"]) for e in held_out_examples()], path, effort, asked)
     print(f"wrote {sum(len(r['candidates']) for r in rows)} candidates for {len(rows)} questions "
           f"to {path} ({candidates.MODEL}, temperature {candidates.TEMPERATURE}, effort {effort})")
 
@@ -147,7 +162,7 @@ def record(path=candidates.RECORDING_PATH, effort=None):
 
     tokenizer = AutoTokenizer.from_pretrained(scorer.WEIGHTS_DIR)
     lengths = [
-        (len(tokenizer(r["question"], scorer.canonical(c))["input_ids"]), r["question"])
+        (len(tokenizer(r.get("asked", r["question"]), scorer.canonical(c))["input_ids"]), r.get("asked", r["question"]))
         for r in rows
         for c in r["candidates"]
     ]

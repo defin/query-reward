@@ -45,13 +45,16 @@ def evaluate(questions=QUESTIONS, n=candidates.N, live=False, recording=candidat
             good = db.run_query(con, example["sql_good"])
             ordered = _ordered(example["sql_good"])
 
-            good_score = round(the_scorer.score(question, example["sql_good"]), 4)
+            # A recording made with rephrased questions keeps each one as
+            # "asked"; the scorer is given that wording, as the agent is.
+            asked = candidates.asked(question, recording)
+            good_score = round(the_scorer.score(asked, example["sql_good"]), 4)
             for bad, failure_type in zip(example["sql_bad"], example["sql_bad_types"]):
                 pairs[failure_type] += 1
-                if good_score > round(the_scorer.score(question, bad), 4):
+                if good_score > round(the_scorer.score(asked, bad), 4):
                     wins[failure_type] += 1
 
-            result = agent.select_and_run(question, n, live, the_scorer, recording)
+            result = agent.select_and_run(question, n, live, the_scorer, recording, asked)
             ran = result["error"] is None
             recorded_correct = [
                 _is_correct(con, sql, good, ordered) for sql in candidates.replay(question, n, recording)
