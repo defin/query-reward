@@ -57,7 +57,7 @@ def _first_acceptable(con, alternatives, good, ordered, must_differ):
 def make_dataset():
     rng = random.Random(templates.SEED)
     kept, dropped = Counter(), Counter()
-    examples, example_templates, dropped_examples = [], [], 0
+    examples, dropped_examples = [], 0
 
     con = db.connect_read_only()
     try:
@@ -90,9 +90,9 @@ def make_dataset():
                     "sql_good": sql_good,
                     "sql_bad": sql_bad,
                     "sql_bad_types": sql_bad_types,
+                    "template": fill.template.number,
                 }
             )
-            example_templates.append(fill.template.number)
     finally:
         con.close()
 
@@ -110,8 +110,8 @@ def make_dataset():
             out.write(json.dumps(example) + "\n")
     print(f"wrote {len(examples)} examples to {DATASET_PATH}")
 
-    held_out = _split(examples, example_templates)
-    test = [e for e, n in zip(examples, example_templates) if n in held_out]
+    held_out = _split(examples)
+    test = [e for e in examples if e["template"] in held_out]
     test_types = Counter(name for e in test for name in e["sql_bad_types"])
     print(f"held-out templates: {held_out}")
     print(f"{'test set':<18} {'queries':>7}")
@@ -124,13 +124,13 @@ def make_dataset():
     print(f"wrote {len(held_out)} held-out templates to {SPLIT_PATH}")
 
 
-def _split(examples, example_templates):
+def _split(examples):
     """Draw nine templates from the fixed seed, again until every failure
     type appears among their examples' wrong queries."""
     wanted = {name for name, _ in FAILURE_TYPES}
     types_by_template = {}
-    for example, number in zip(examples, example_templates):
-        types_by_template.setdefault(number, set()).update(example["sql_bad_types"])
+    for example in examples:
+        types_by_template.setdefault(example["template"], set()).update(example["sql_bad_types"])
     if not wanted <= set().union(*types_by_template.values()):
         raise SystemExit("a failure type is missing from the whole dataset, so no split can hold it")
 
