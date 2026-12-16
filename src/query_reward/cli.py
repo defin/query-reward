@@ -9,7 +9,9 @@ import sqlglot
 from . import db, mutations, templates
 
 DATASET_PATH = Path("data") / "dataset.jsonl"
+SPLIT_PATH = Path("data") / "split.json"
 MIN_EXAMPLES = 200
+HELD_OUT_TEMPLATES = 9
 FAILURE_TYPES = (
     ("missing_filter", mutations.missing_filter),
     ("wrong_aggregation", mutations.wrong_aggregation),
@@ -23,7 +25,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m query_reward")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("build-db", help="build the seeded SQLite database from the fixed seed")
-    commands.add_parser("make-dataset", help="generate the dataset and print kept and dropped counts")
+    commands.add_parser("make-dataset", help="generate the dataset and the split, and print kept and dropped counts")
     args = parser.parse_args(argv)
 
     if args.command == "build-db":
@@ -55,7 +57,7 @@ def _first_acceptable(con, alternatives, good, ordered, must_differ):
 def make_dataset():
     rng = random.Random(templates.SEED)
     kept, dropped = Counter(), Counter()
-    examples, dropped_examples = [], 0
+    examples, example_templates, dropped_examples = [], [], 0
 
     con = db.connect_read_only()
     try:
@@ -90,6 +92,7 @@ def make_dataset():
                     "sql_bad_types": sql_bad_types,
                 }
             )
+            example_templates.append(fill.template.number)
     finally:
         con.close()
 
@@ -106,3 +109,34 @@ def make_dataset():
         for example in examples:
             out.write(json.dumps(example) + "\n")
     print(f"wrote {len(examples)} examples to {DATASET_PATH}")
+
+    held_out = _split(examples, example_templates)
+    test = [e for e, n in zip(examples, example_templates) if n in held_out]
+    test_types = Counter(name for e in test for name in e["sql_bad_types"])
+    print(f"held-out templates: {held_out}")
+    print(f"{'test set':<18} {'queries':>7}")
+    for name, _ in FAILURE_TYPES:
+        print(f"{name:<18} {test_types[name]:>7}")
+    print(f"{'examples':<18} {len(test):>7}")
+
+    with SPLIT_PATH.open("w", encoding="utf-8") as out:
+        out.write(json.dumps(held_out) + "\n")
+    print(f"wrote {len(held_out)} held-out templates to {SPLIT_PATH}")
+
+
+def _split(examples, example_templates):
+    """Draw nine templates from the fixed seed, again until every failure
+    type appears among their examples' wrong queries."""
+    wanted = {name for name, _ in FAILURE_TYPES}
+    types_by_template = {}
+    for example, number in zip(examples, example_templates):
+        types_by_template.setdefault(number, set()).update(example["sql_bad_types"])
+    if not wanted <= set().union(*types_by_template.values()):
+        raise SystemExit("a failure type is missing from the whole dataset, so no split can hold it")
+
+    rng = random.Random(templates.SEED)
+    numbers = [template.number for template in templates.TEMPLATES]
+    while True:
+        held_out = sorted(rng.sample(numbers, HELD_OUT_TEMPLATES))
+        if wanted <= set().union(*(types_by_template.get(n, set()) for n in held_out)):
+            return held_out
