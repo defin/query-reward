@@ -20,9 +20,9 @@ def _answer(question, rows):
     return "".join(block.text for block in message.content if block.type == "text").strip()
 
 
-def ask(question, n=candidates.N, live=False, the_scorer=None):
-    """Return the selected SQL, every candidate with its score, the rows, and
-    the answer in words, or the reason there is none."""
+def select_and_run(question, n=candidates.N, live=False, the_scorer=None):
+    """Steps 1 to 4: every candidate with its score, the selected SQL, and its
+    result (number of columns and rows) or the reason it failed."""
     found = candidates.get(question, n, live)  # 1. get N candidates
     the_scorer = the_scorer or scorer.load()
     scores = [round(the_scorer.score(question, sql), 4) for sql in found]  # 2. score each
@@ -33,6 +33,7 @@ def ask(question, n=candidates.N, live=False, the_scorer=None):
         "candidates": [{"sql": sql, "score": score} for sql, score in zip(found, scores)],
         "selected": selected,
         "sql": found[selected],
+        "columns": None,
         "rows": None,
         "error": None,
         "answer": None,
@@ -41,13 +42,20 @@ def ask(question, n=candidates.N, live=False, the_scorer=None):
 
     con = db.connect_read_only()  # 4. run the selected query
     try:
-        _, result["rows"] = db.run_query(con, found[selected])
+        result["columns"], result["rows"] = db.run_query(con, found[selected])
     except db.QueryFailed as error:
         result["error"] = f"the selected query failed: {error}"
-        return result
     finally:
         con.close()
+    return result
 
+
+def ask(question, n=candidates.N, live=False, the_scorer=None):
+    """Return the selected SQL, every candidate with its score, the rows, and
+    the answer in words, or the reason there is none."""
+    result = select_and_run(question, n, live, the_scorer)
+    if result["error"]:
+        return result
     if not os.environ.get(candidates.API_KEY_VARIABLE):
         result["note"] = f"the answer in words needs {candidates.API_KEY_VARIABLE}"
         return result

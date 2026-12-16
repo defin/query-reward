@@ -45,6 +45,9 @@ def main(argv=None):
     ask_command.add_argument("question")
     ask_command.add_argument("--n", type=int, default=candidates.N, help="number of candidates (default 8)")
     ask_command.add_argument("--live", action="store_true", help="generate candidates live instead of replaying")
+    eval_command = commands.add_parser("eval", help="the evaluation, as python run_evals.py")
+    eval_command.add_argument("--n", type=int, default=50, help="number of held-out questions to evaluate")
+    eval_command.add_argument("--live", action="store_true", help="generate candidates live instead of replaying")
     args = parser.parse_args(argv)
 
     if args.command == "build-db":
@@ -58,6 +61,10 @@ def main(argv=None):
         record()
     elif args.command == "ask":
         ask(args.question, args.n, args.live)
+    elif args.command == "eval":
+        from . import evals  # evals imports this module
+
+        evals.report(evals.evaluate(args.n, live=args.live))
 
 
 def ask(question, n, live):
