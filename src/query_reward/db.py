@@ -80,7 +80,9 @@ def build(path=DB_PATH):
 
 
 QUERY_SECONDS = 30
-_ALLOWED_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
+# SQLITE_RECURSIVE is the action a recursive CTE (WITH RECURSIVE) asks for;
+# it reads only, and without it such a SELECT fails with "not authorized".
+_ALLOWED_ACTIONS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE}
 
 
 class QueryFailed(Exception):
