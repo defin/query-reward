@@ -26,6 +26,7 @@ python -m unittest discover -s tests
 The first run builds the database and downloads the scorer weights, 269 MB, and checks them against the hash recorded in `src/query_reward/scorer.py`. The evaluation and the tests replay recorded candidates and need no API key. `tests/test_dataset.py` regenerates most of the dataset and takes about four minutes.
 
 Reproduced from a fresh clone on x86-64 and on aarch64, both with Python 3.12, with identical evaluation output.
+
 To ask a question with candidates generated live, the key is read from `QUERY_REWARD_API_KEY` and nowhere else:
 
 ```
