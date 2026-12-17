@@ -101,7 +101,7 @@ The 54 held-out questions reworded conversationally by claude-haiku-5-5 and read
 | Trained weights | release asset `query-reward-weights.tar`, sha256 `ee5616f1f0854c58469b2768d96585c4a28047cd036f0e7c81c9a13865a4c06a`, fetched by `src/query_reward/scorer.py` |
 | Scorer | `src/query_reward/scorer.py`: `score(question, query)`, and `compare(question, a, b)` returning A or B |
 | Agent code | `src/query_reward/agent.py`; `python -m query_reward ask "<question>"` |
-| Recorded candidates | `data/candidates.jsonl`; `data/candidates-effort-low.jsonl` for comparison; `data/candidates-rephrased.jsonl`, for the questions in `data/rephrased_questions.jsonl` |
+| Recorded candidates | `data/candidates.jsonl`; `data/candidates-effort-low.jsonl` for comparison; `data/candidates-rephrased.jsonl`, for the questions in `data/rephrased_questions.jsonl`. The recordings were made with `python -m query_reward record` and the reworded questions with `python -m query_reward rephrase`; both need `QUERY_REWARD_API_KEY`, and neither is needed to reproduce the results |
 | Evaluation | `python run_evals.py --n 50` (`src/query_reward/evals.py`) |
 | Evaluation summary | Results, above |
 | Tests | `python -m unittest discover -s tests`; the two required are in `tests/test_scorer.py` |
