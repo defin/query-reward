@@ -12,9 +12,7 @@ BASE_MODEL = "distilbert-base-uncased"
 MAX_TOKENS = 256
 
 WEIGHTS_DIR = Path("weights")
-WEIGHTS_URL = (
-    "https://git.home.tempinfo.net/defin/query-reward/releases/download/weights-1/query-reward-weights.tar"
-)
+WEIGHTS_URL = "https://github.com/defin/query-reward/releases/download/weights-1/query-reward-weights.tar"
 WEIGHTS_SHA256 = "ee5616f1f0854c58469b2768d96585c4a28047cd036f0e7c81c9a13865a4c06a"
 PUBLISHED_SCORES_PATH = Path("data") / "published_scores.jsonl"
 
