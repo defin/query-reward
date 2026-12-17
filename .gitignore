@@ -3,3 +3,5 @@ weights/
 weights-*/
 weights.tar
 .env
+__pycache__/
+*.egg-info/
