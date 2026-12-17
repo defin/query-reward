@@ -12,7 +12,7 @@ BASE_MODEL = "distilbert-base-uncased"
 MAX_TOKENS = 256
 
 WEIGHTS_DIR = Path("weights")
-WEIGHTS_URL = "https://github.com/defin/query-reward/releases/download/weights-1/query-reward-weights.tar"
+WEIGHTS_URL = "https://github.com/defin/query-reward/releases/download/weights-2/query-reward-weights.tar"
 WEIGHTS_SHA256 = "f54bd8faae8e674193058aa6d12a0b78dc36d924ea3f2a54b9e6071f89b9f933"
 PUBLISHED_SCORES_PATH = Path("data") / "published_scores.jsonl"
 
