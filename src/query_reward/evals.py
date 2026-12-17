@@ -26,13 +26,16 @@ def _is_correct(con, sql, good, ordered):
     return db.same_result(good, got, ordered)
 
 
-def evaluate(questions=QUESTIONS, n=candidates.N, live=False, recording=candidates.RECORDING_PATH):
+def evaluate(questions=QUESTIONS, n=candidates.N, live=False, recording=candidates.RECORDING_PATH, weights=None):
     """Evaluate the held-out questions chosen with the fixed seed (all of them
-    if there are fewer), replaying candidates from recording. Returns pair
-    counts per failure type and one record per question."""
+    if there are fewer), replaying candidates from recording, with the shipped
+    weights or those in the weights directory. Returns pair counts per failure
+    type and one record per question."""
     if not db.DB_PATH.exists():
         db.build()
-    the_scorer = scorer.load()
+    if weights is not None and not Path(weights).exists():
+        raise SystemExit(f"{weights} does not exist")
+    the_scorer = scorer.Scorer(weights) if weights is not None else scorer.load()
     examples = cli.held_out_examples()
     chosen = sorted(random.Random(EVAL_SEED).sample(range(len(examples)), min(questions, len(examples))))
 
@@ -99,5 +102,7 @@ def main(argv=None):
     parser.add_argument("--live", action="store_true", help="generate candidates live instead of replaying")
     parser.add_argument("--recording", type=Path, default=candidates.RECORDING_PATH,
                         help=f"the recorded candidates to replay (default {candidates.RECORDING_PATH})")
+    parser.add_argument("--weights", type=Path, default=None,
+                        help=f"a weights directory to score with (default the shipped weights, {scorer.WEIGHTS_DIR})")
     args = parser.parse_args(argv)
-    report(evaluate(args.n, live=args.live, recording=args.recording))
+    report(evaluate(args.n, live=args.live, recording=args.recording, weights=args.weights))

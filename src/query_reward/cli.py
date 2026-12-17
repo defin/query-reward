@@ -9,6 +9,7 @@ from pathlib import Path
 import sqlglot
 
 from . import agent, candidates, db, mutations, scorer, templates
+from . import pairs as pairing
 
 DATASET_PATH = Path("data") / "dataset.jsonl"
 SPLIT_PATH = Path("data") / "split.json"
@@ -39,6 +40,20 @@ def main(argv=None):
     train_command.add_argument("--epochs", type=int, default=EPOCHS)
     train_command.add_argument("--weights-dir", type=Path, default=scorer.WEIGHTS_DIR)
     train_command.add_argument("--scores-path", type=Path, default=scorer.PUBLISHED_SCORES_PATH)
+    train_command.add_argument("--pairs", type=Path, default=None,
+                               help="train on this pairs file (from the pairs command) instead of the dataset's pairs")
+    train_command.add_argument("--validation-pairs", type=Path, default=pairing.VALIDATION_PAIRS_PATH,
+                               help="with --pairs: the pairs to validate on after every epoch")
+    pairs_command = commands.add_parser(
+        "pairs", help="choose the validation templates and build the template-style and generator-style pairs"
+    )
+    pairs_command.add_argument("--recording", type=Path, default=pairing.TRAIN_RECORDING_PATH)
+    score_pairs_command = commands.add_parser(
+        "score-pairs", help="scorer accuracy on the held-out questions' template-style and generator-style pairs"
+    )
+    score_pairs_command.add_argument("--recording", type=Path, default=candidates.RECORDING_PATH)
+    score_pairs_command.add_argument("--weights", type=Path, default=None,
+                                     help=f"the weights to score with (default the shipped ones, {scorer.WEIGHTS_DIR})")
     record_command = commands.add_parser(
         "record", help="generate and save eight candidates for every held-out question (live API calls)"
     )
@@ -71,8 +86,14 @@ def main(argv=None):
         print(f"{db.DB_PATH}: {receipts} receipts, {lines} sales lines")
     elif args.command == "make-dataset":
         make_dataset()
+    elif args.command == "train" and args.pairs:
+        train_on_pairs(args.epochs, args.weights_dir, args.scores_path, args.pairs, args.validation_pairs)
     elif args.command == "train":
         train(args.epochs, args.weights_dir, args.scores_path)
+    elif args.command == "pairs":
+        build_pairs(args.recording)
+    elif args.command == "score-pairs":
+        score_pairs(args.recording, args.weights)
     elif args.command == "record":
         record(args.output, args.effort, args.questions, args.split)
     elif args.command == "rephrase" and args.redo_hourly:
@@ -315,6 +336,164 @@ def train(epochs=EPOCHS, weights_dir=scorer.WEIGHTS_DIR, scores_path=scorer.PUBL
     tokenizer.save_pretrained(weights_dir)
     print(f"saved weights to {weights_dir}")
 
+    trained = scorer.Scorer(weights_dir)
+    with Path(scores_path).open("w", encoding="utf-8") as out:
+        for e in examples:
+            if e["template"] not in held_out:
+                continue
+            row = {
+                "template": e["template"],
+                "question": e["question"],
+                "sql_good": e["sql_good"],
+                "score_good": round(trained.score(e["question"], e["sql_good"]), 4),
+                "sql_bad": e["sql_bad"],
+                "scores_bad": [round(trained.score(e["question"], bad), 4) for bad in e["sql_bad"]],
+            }
+            out.write(json.dumps(row) + "\n")
+    print(f"wrote held-out scores to {scores_path}, {time.monotonic() - start:.0f}s in all")
+
+
+def build_pairs(recording):
+    """Choose the validation templates, build both styles of pairs from the
+    training questions, cap the fitting pairs, and write the pair files."""
+    from transformers import AutoTokenizer
+
+    examples = training_examples()
+    validation = pairing.choose_validation({e["template"] for e in examples})
+    pairing.VALIDATION_PATH.write_text(json.dumps(validation) + "\n", encoding="utf-8")
+    print(f"validation templates: {validation} (written to {pairing.VALIDATION_PATH})")
+    fit_examples = [e for e in examples if e["template"] not in validation]
+    val_examples = [e for e in examples if e["template"] in validation]
+
+    rng = random.Random(pairing.SEED)
+    stats = Counter()
+    con = db.connect_read_only()
+    try:
+        fit = pairing.template_pairs(fit_examples) + pairing.generator_pairs(fit_examples, recording, con, rng, stats)
+        val = pairing.template_pairs(val_examples) + pairing.generator_pairs(val_examples, recording, con, rng, stats)
+    finally:
+        con.close()
+    print(f"recorded candidates for the {len(examples)} training questions: {stats['total']}; "
+          f"ran {stats['total'] - stats['failed']}, failed {stats['failed']}; match {stats['match']}, "
+          f"extra columns only {stats['extra_columns_only']}, other mismatch {stats['other_mismatch']}")
+
+    capped = pairing.cap(fit, pairing.MAX_FIT_PAIRS, random.Random(pairing.SEED))
+    before, after, held = pairing.counts(fit), pairing.counts(capped), pairing.counts(val)
+    print(f"{'style':<10} {'kind':<22} {'fitting':>8} {'kept':>6} {'validation':>11}")
+    for key in sorted(set(before) | set(held)):
+        print(f"{key[0]:<10} {key[1]:<22} {before[key]:>8} {after[key]:>6} {held[key]:>11}")
+    print(f"{'all':<10} {'':<22} {len(fit):>8} {len(capped):>6} {len(val):>11}")
+    pairing.write(capped, pairing.FIT_PAIRS_PATH)
+    pairing.write(val, pairing.VALIDATION_PAIRS_PATH)
+    print(f"wrote {pairing.FIT_PAIRS_PATH} and {pairing.VALIDATION_PAIRS_PATH}")
+
+    tokenizer = AutoTokenizer.from_pretrained(scorer.WEIGHTS_DIR)
+
+    def padded_lengths(triples):
+        """Batches an epoch, and the mean padded length of a batch, as training shuffles them."""
+        triples = list(triples)
+        random.Random(TRAIN_SEED).shuffle(triples)
+        lengths = [
+            max(min(len(tokenizer(q, scorer.canonical(s))["input_ids"]), scorer.MAX_TOKENS)
+                for q, g, b in triples[i : i + PAIRS_PER_BATCH] for s in (g, b))
+            for i in range(0, len(triples), PAIRS_PER_BATCH)
+        ]
+        return len(lengths), sum(lengths) / len(lengths)
+
+    new = padded_lengths((p["question"], p["good"], p["bad"]) for p in capped)
+    old = padded_lengths((e["question"], e["sql_good"], bad) for e in examples for bad in e["sql_bad"])
+    print(f"an epoch: {new[0]} batches, mean padded length {new[1]:.0f} tokens; "
+          f"the published run's: {old[0]} batches, {old[1]:.0f} tokens")
+
+
+def score_pairs(recording, weights):
+    """Scorer accuracy on the held-out questions' template-style pairs and on
+    generator-style pairs built from their recorded candidates."""
+    if weights is not None and not Path(weights).exists():
+        raise SystemExit(f"{weights} does not exist")
+    the_scorer = scorer.Scorer(weights) if weights is not None else scorer.load()
+    examples = held_out_examples()
+    con = db.connect_read_only()
+    try:
+        held = pairing.template_pairs(examples) + pairing.generator_pairs(
+            examples, recording, con, random.Random(pairing.SEED)
+        )
+    finally:
+        con.close()
+    total, wins = pairing.accuracy(held, the_scorer.score)
+    print(f"weights {weights or scorer.WEIGHTS_DIR}; held-out pairs; generator style from {recording}")
+    pairing.report(total, wins)
+
+
+def train_on_pairs(epochs, weights_dir, scores_path, fit_path, validation_path):
+    """Fine-tune DistilBERT from the base model on a pairs file, validating
+    after every epoch, and keep the weights of the epoch with the best overall
+    validation accuracy; then write the held-out pairs' scores from them."""
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+    torch.manual_seed(TRAIN_SEED)
+    rng = random.Random(TRAIN_SEED)
+
+    fit = [(p["question"], scorer.canonical(p["good"]), scorer.canonical(p["bad"])) for p in pairing.read(fit_path)]
+    validation = pairing.read(validation_path)
+    batches = (len(fit) + PAIRS_PER_BATCH - 1) // PAIRS_PER_BATCH
+    print(f"{len(fit)} training pairs from {fit_path}, {batches} batches an epoch, up to {epochs} epochs, "
+          f"{len(validation)} validation pairs, {torch.get_num_threads()} threads")
+
+    tokenizer = AutoTokenizer.from_pretrained(scorer.BASE_MODEL)
+    model = AutoModelForSequenceClassification.from_pretrained(scorer.BASE_MODEL, num_labels=1)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
+
+    def score(question, sql):
+        inputs = tokenizer(question, scorer.canonical(sql), truncation=True, max_length=scorer.MAX_TOKENS,
+                           return_tensors="pt")
+        with torch.no_grad():
+            return model(**inputs).logits[0, 0].item()
+
+    best, best_epoch = None, None
+    start = time.monotonic()
+    for epoch in range(1, epochs + 1):
+        model.train()
+        rng.shuffle(fit)
+        total = 0.0
+        for number, i in enumerate(range(0, len(fit), PAIRS_PER_BATCH), start=1):
+            batch = fit[i : i + PAIRS_PER_BATCH]
+            inputs = tokenizer(
+                [question for question, _, _ in batch] * 2,
+                [good for _, good, _ in batch] + [bad for _, _, bad in batch],
+                truncation=True,
+                max_length=scorer.MAX_TOKENS,
+                padding=True,
+                return_tensors="pt",
+            )
+            scores = model(**inputs).logits[:, 0]
+            loss = -torch.nn.functional.logsigmoid(scores[: len(batch)] - scores[len(batch) :]).mean()
+            loss.backward()
+            optimizer.step()
+            optimizer.zero_grad()
+            total += loss.item() * len(batch)
+            if number % 10 == 0 or number == batches:
+                print(f"epoch {epoch} batch {number}/{batches}: loss {loss.item():.4f}, "
+                      f"{time.monotonic() - start:.0f}s", flush=True)
+        print(f"epoch {epoch}: mean loss {total / len(fit):.4f}", flush=True)
+
+        model.eval()
+        totals, wins = pairing.accuracy(validation, score)
+        overall = wins[("all", "all")] / totals[("all", "all")]
+        print(f"epoch {epoch}: validation {100 * overall:.1f}% ({wins[('all', 'all')]}/{totals[('all', 'all')]}), "
+              f"{time.monotonic() - start:.0f}s", flush=True)
+        pairing.report(totals, wins, indent="    ")
+        if best is None or overall > best:
+            model.save_pretrained(weights_dir)
+            tokenizer.save_pretrained(weights_dir)
+            best, best_epoch = overall, epoch
+            print(f"  best so far: saved epoch {epoch} to {weights_dir}", flush=True)
+    print(f"kept epoch {best_epoch}, validation {100 * best:.1f}%")
+
+    held_out = set(json.loads(SPLIT_PATH.read_text(encoding="utf-8")))
+    with DATASET_PATH.open(encoding="utf-8") as f:
+        examples = [json.loads(line) for line in f]
     trained = scorer.Scorer(weights_dir)
     with Path(scores_path).open("w", encoding="utf-8") as out:
         for e in examples:
