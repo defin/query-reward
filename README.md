@@ -127,7 +127,7 @@ The generator rows are pairs built from the generator's candidates for the held-
 | Database | `python -m query_reward build-db` (`src/query_reward/db.py`); built, not committed |
 | Dataset generation script | `python -m query_reward make-dataset` (`src/query_reward/templates.py`, `src/query_reward/mutations.py`) |
 | Dataset | `data/dataset.jsonl`, 216 examples; held-out templates in `data/split.json` |
-| Training script | `python -m query_reward train --pairs data/pairs-fit.jsonl --validation-pairs data/pairs-validation.jsonl` |
+| Training script | `python -m query_reward train` |
 | Training pairs | `data/pairs-fit.jsonl` and `data/pairs-validation.jsonl`, built by `python -m query_reward pairs` from `data/candidates-train.jsonl` (the generator's candidates for the 162 training questions) and the dataset; validation templates in `data/validation.json`; held-out generator-style pairs in `data/pairs-held-out.jsonl`, read by `python -m query_reward score-pairs` |
 | Trained weights | release weights-2, asset `query-reward-weights.tar`, sha256 `f54bd8faae8e674193058aa6d12a0b78dc36d924ea3f2a54b9e6071f89b9f933`, fetched by `src/query_reward/scorer.py` |
 | Scorer | `src/query_reward/scorer.py`: `score(question, query)`, and `compare(question, a, b)` returning A or B |

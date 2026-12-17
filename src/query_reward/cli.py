@@ -35,15 +35,22 @@ def main(argv=None):
     commands.add_parser("build-db", help="build the seeded SQLite database from the fixed seed")
     commands.add_parser("make-dataset", help="generate the dataset and the split, and print kept and dropped counts")
     train_command = commands.add_parser(
-        "train", help="fine-tune the scorer on the training templates and publish its held-out scores"
+        "train",
+        help="fine-tune the scorer from distilbert-base-uncased, as the published weights were: on "
+             f"{pairing.FIT_PAIRS_PATH} (template-style and generator-style pairs), validating on "
+             f"{pairing.VALIDATION_PAIRS_PATH} after every epoch and keeping the best epoch; then write the "
+             "held-out pairs' scores. With --dataset-pairs, train the first scorer's way instead.",
     )
     train_command.add_argument("--epochs", type=int, default=EPOCHS)
     train_command.add_argument("--weights-dir", type=Path, default=scorer.WEIGHTS_DIR)
     train_command.add_argument("--scores-path", type=Path, default=scorer.PUBLISHED_SCORES_PATH)
-    train_command.add_argument("--pairs", type=Path, default=None,
-                               help="train on this pairs file (from the pairs command) instead of the dataset's pairs")
+    train_command.add_argument("--pairs", type=Path, default=pairing.FIT_PAIRS_PATH,
+                               help=f"the pairs to fit on (default {pairing.FIT_PAIRS_PATH})")
     train_command.add_argument("--validation-pairs", type=Path, default=pairing.VALIDATION_PAIRS_PATH,
-                               help="with --pairs: the pairs to validate on after every epoch")
+                               help=f"the pairs to validate on after every epoch (default {pairing.VALIDATION_PAIRS_PATH})")
+    train_command.add_argument("--dataset-pairs", action="store_true",
+                               help="the first scorer's way (release weights-1): train only on the dataset's pairs "
+                                    "from the training templates, with no validation, keeping the last epoch")
     pairs_command = commands.add_parser(
         "pairs",
         help="build the pair files: choose the validation templates and build the fitting and validation pairs "
@@ -97,10 +104,10 @@ def main(argv=None):
         print(f"{db.DB_PATH}: {receipts} receipts, {lines} sales lines")
     elif args.command == "make-dataset":
         make_dataset()
-    elif args.command == "train" and args.pairs:
-        train_on_pairs(args.epochs, args.weights_dir, args.scores_path, args.pairs, args.validation_pairs)
-    elif args.command == "train":
+    elif args.command == "train" and args.dataset_pairs:
         train(args.epochs, args.weights_dir, args.scores_path)
+    elif args.command == "train":
+        train_on_pairs(args.epochs, args.weights_dir, args.scores_path, args.pairs, args.validation_pairs)
     elif args.command == "pairs" and args.held_out:
         build_held_out_pairs(args.recording or candidates.RECORDING_PATH)
     elif args.command == "pairs":
