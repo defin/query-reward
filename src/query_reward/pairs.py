@@ -38,6 +38,7 @@ VALIDATION_PATH = Path("data") / "validation.json"
 TRAIN_RECORDING_PATH = Path("data") / "candidates-train.jsonl"
 FIT_PAIRS_PATH = Path("data") / "pairs-fit.jsonl"
 VALIDATION_PAIRS_PATH = Path("data") / "pairs-validation.jsonl"
+HELD_OUT_PAIRS_PATH = Path("data") / "pairs-held-out.jsonl"  # generator style, from data/candidates.jsonl
 # How many pairs of each (style, kind) are kept, sampled with the seed; None
 # keeps all. Template style is given one total, shared among its failure types
 # in proportion (largest remainder).

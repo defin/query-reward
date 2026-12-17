@@ -45,13 +45,24 @@ def main(argv=None):
     train_command.add_argument("--validation-pairs", type=Path, default=pairing.VALIDATION_PAIRS_PATH,
                                help="with --pairs: the pairs to validate on after every epoch")
     pairs_command = commands.add_parser(
-        "pairs", help="choose the validation templates and build the template-style and generator-style pairs"
+        "pairs",
+        help="build the pair files: choose the validation templates and build the fitting and validation pairs "
+             "(or, with --held-out, the held-out generator-style pairs). The output can vary with machine load: "
+             "every candidate and edit is run, and one that passes the 30-second limit on a quiet machine can "
+             "miss it on a busy one. Training and score-pairs read the committed files and never rebuild them; "
+             "this refuses to overwrite them.",
     )
-    pairs_command.add_argument("--recording", type=Path, default=pairing.TRAIN_RECORDING_PATH)
+    pairs_command.add_argument("--recording", type=Path, default=None,
+                               help=f"the recorded candidates (default {pairing.TRAIN_RECORDING_PATH}, "
+                                    f"or {candidates.RECORDING_PATH} with --held-out)")
+    pairs_command.add_argument("--held-out", action="store_true",
+                               help=f"build only the held-out questions' generator-style pairs, {pairing.HELD_OUT_PAIRS_PATH}")
     score_pairs_command = commands.add_parser(
-        "score-pairs", help="scorer accuracy on the held-out questions' template-style and generator-style pairs"
+        "score-pairs", help="scorer accuracy on the held-out questions' template-style pairs (from the dataset) "
+                            "and generator-style pairs (from the committed pairs file)"
     )
-    score_pairs_command.add_argument("--recording", type=Path, default=candidates.RECORDING_PATH)
+    score_pairs_command.add_argument("--pairs", type=Path, default=pairing.HELD_OUT_PAIRS_PATH,
+                                     help=f"the held-out generator-style pairs (default {pairing.HELD_OUT_PAIRS_PATH})")
     score_pairs_command.add_argument("--weights", type=Path, default=None,
                                      help=f"the weights to score with (default the shipped ones, {scorer.WEIGHTS_DIR})")
     record_command = commands.add_parser(
@@ -90,10 +101,12 @@ def main(argv=None):
         train_on_pairs(args.epochs, args.weights_dir, args.scores_path, args.pairs, args.validation_pairs)
     elif args.command == "train":
         train(args.epochs, args.weights_dir, args.scores_path)
+    elif args.command == "pairs" and args.held_out:
+        build_held_out_pairs(args.recording or candidates.RECORDING_PATH)
     elif args.command == "pairs":
-        build_pairs(args.recording)
+        build_pairs(args.recording or pairing.TRAIN_RECORDING_PATH)
     elif args.command == "score-pairs":
-        score_pairs(args.recording, args.weights)
+        score_pairs(args.pairs, args.weights)
     elif args.command == "record":
         record(args.output, args.effort, args.questions, args.split)
     elif args.command == "rephrase" and args.redo_hourly:
@@ -358,6 +371,9 @@ def build_pairs(recording):
     training questions, cap the fitting pairs, and write the pair files."""
     from transformers import AutoTokenizer
 
+    for path in (pairing.VALIDATION_PATH, pairing.FIT_PAIRS_PATH, pairing.VALIDATION_PAIRS_PATH):
+        if path.exists():
+            raise SystemExit(f"{path} already exists; move it aside to build again")
     examples = training_examples()
     validation = pairing.choose_validation({e["template"] for e in examples})
     pairing.VALIDATION_PATH.write_text(json.dumps(validation) + "\n", encoding="utf-8")
@@ -409,22 +425,32 @@ def build_pairs(recording):
           f"the published run's: {old[0]} batches, {old[1]:.0f} tokens")
 
 
-def score_pairs(recording, weights):
-    """Scorer accuracy on the held-out questions' template-style pairs and on
-    generator-style pairs built from their recorded candidates."""
+def build_held_out_pairs(recording):
+    """Build the held-out questions' generator-style pairs from a recording and
+    write them to the held-out pairs file."""
+    path = pairing.HELD_OUT_PAIRS_PATH
+    if path.exists():
+        raise SystemExit(f"{path} already exists; move it aside to build again")
+    con = db.connect_read_only()
+    try:
+        held = pairing.generator_pairs(held_out_examples(), recording, con, random.Random(pairing.SEED))
+    finally:
+        con.close()
+    pairing.write(held, path)
+    print(f"wrote {len(held)} held-out generator-style pairs from {recording} to {path}")
+    for (style, kind), count in sorted(pairing.counts(held).items()):
+        print(f"  {style:<10} {kind:<22} {count:>6}")
+
+
+def score_pairs(pairs_path, weights):
+    """Scorer accuracy on the held-out questions' template-style pairs, from
+    the dataset, and generator-style pairs, from the committed pairs file."""
     if weights is not None and not Path(weights).exists():
         raise SystemExit(f"{weights} does not exist")
     the_scorer = scorer.Scorer(weights) if weights is not None else scorer.load()
-    examples = held_out_examples()
-    con = db.connect_read_only()
-    try:
-        held = pairing.template_pairs(examples) + pairing.generator_pairs(
-            examples, recording, con, random.Random(pairing.SEED)
-        )
-    finally:
-        con.close()
+    held = pairing.template_pairs(held_out_examples()) + pairing.read(pairs_path)
     total, wins = pairing.accuracy(held, the_scorer.score)
-    print(f"weights {weights or scorer.WEIGHTS_DIR}; held-out pairs; generator style from {recording}")
+    print(f"weights {weights or scorer.WEIGHTS_DIR}; held-out pairs; generator style from {pairs_path}")
     pairing.report(total, wins)
 
 
