@@ -38,7 +38,19 @@ VALIDATION_PATH = Path("data") / "validation.json"
 TRAIN_RECORDING_PATH = Path("data") / "candidates-train.jsonl"
 FIT_PAIRS_PATH = Path("data") / "pairs-fit.jsonl"
 VALIDATION_PAIRS_PATH = Path("data") / "pairs-validation.jsonl"
-MAX_FIT_PAIRS = 2500
+# How many pairs of each (style, kind) are kept, sampled with the seed; None
+# keeps all. Template style is given one total, shared among its failure types
+# in proportion (largest remainder).
+FIT_QUOTAS = {
+    ("generator", "natural"): None,
+    ("generator", "wrong_question"): 900,
+    ("generator", "edited_select_star"): 150,
+    ("generator", "edited_cross_join"): 150,
+    ("generator", "edited_misjoin"): 150,
+}
+FIT_TEMPLATE_TOTAL = 600
+VALIDATION_QUOTAS = {("generator", "wrong_question"): 150}
+VALIDATION_TEMPLATE_TOTAL = None
 JOINED_MEASURES = {1, 2, 4, 6, 8, 9}  # measures whose correct query has a join
 GENERATOR_KINDS = ("natural", "wrong_question", "edited_select_star", "edited_cross_join", "edited_misjoin")
 UNSAFE_EDITS = {"edited_select_star", "edited_cross_join"}
@@ -211,18 +223,28 @@ def generator_pairs(examples, recording, con, rng, stats=None):
     return pairs
 
 
-def cap(pairs, limit, rng):
-    """At most limit pairs, each style and kind sampled in proportion and none
-    dropped entirely."""
-    if len(pairs) <= limit:
-        return list(pairs)
+def sample(pairs, quotas, template_total, rng):
+    """The pairs kept under per-kind quotas: each (style, kind) in quotas keeps
+    that many (all if None or if it has fewer), any other generator kind keeps
+    all, and template style keeps template_total in all (all if None), shared
+    among its kinds in proportion by largest remainder. Sampled with rng."""
     strata = defaultdict(list)
     for pair in pairs:
         strata[(pair["style"], pair["kind"])].append(pair)
+    template_keys = sorted(k for k in strata if k[0] == "template")
+    template_count = sum(len(strata[k]) for k in template_keys)
+    allotted = {}
+    if template_total is not None and template_count > template_total:
+        shares = {k: len(strata[k]) * template_total / template_count for k in template_keys}
+        allotted = {k: int(shares[k]) for k in template_keys}
+        by_remainder = sorted(template_keys, key=lambda k: (-(shares[k] - allotted[k]), k))
+        for k in by_remainder[: template_total - sum(allotted.values())]:
+            allotted[k] += 1
     kept = []
     for key in sorted(strata):
         group = strata[key]
-        kept += rng.sample(group, max(1, len(group) * limit // len(pairs)))
+        quota = allotted.get(key) if key[0] == "template" else quotas.get(key)
+        kept += group if quota is None or quota >= len(group) else rng.sample(group, quota)
     return kept
 
 

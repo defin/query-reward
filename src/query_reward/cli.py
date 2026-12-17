@@ -377,14 +377,17 @@ def build_pairs(recording):
           f"ran {stats['total'] - stats['failed']}, failed {stats['failed']}; match {stats['match']}, "
           f"extra columns only {stats['extra_columns_only']}, other mismatch {stats['other_mismatch']}")
 
-    capped = pairing.cap(fit, pairing.MAX_FIT_PAIRS, random.Random(pairing.SEED))
-    before, after, held = pairing.counts(fit), pairing.counts(capped), pairing.counts(val)
-    print(f"{'style':<10} {'kind':<22} {'fitting':>8} {'kept':>6} {'validation':>11}")
+    sampler = random.Random(pairing.SEED)
+    capped = pairing.sample(fit, pairing.FIT_QUOTAS, pairing.FIT_TEMPLATE_TOTAL, sampler)
+    val_capped = pairing.sample(val, pairing.VALIDATION_QUOTAS, pairing.VALIDATION_TEMPLATE_TOTAL, sampler)
+    before, after = pairing.counts(fit), pairing.counts(capped)
+    held, held_kept = pairing.counts(val), pairing.counts(val_capped)
+    print(f"{'style':<10} {'kind':<22} {'fitting':>8} {'kept':>6} {'validation':>11} {'kept':>6}")
     for key in sorted(set(before) | set(held)):
-        print(f"{key[0]:<10} {key[1]:<22} {before[key]:>8} {after[key]:>6} {held[key]:>11}")
-    print(f"{'all':<10} {'':<22} {len(fit):>8} {len(capped):>6} {len(val):>11}")
+        print(f"{key[0]:<10} {key[1]:<22} {before[key]:>8} {after[key]:>6} {held[key]:>11} {held_kept[key]:>6}")
+    print(f"{'all':<10} {'':<22} {len(fit):>8} {len(capped):>6} {len(val):>11} {len(val_capped):>6}")
     pairing.write(capped, pairing.FIT_PAIRS_PATH)
-    pairing.write(val, pairing.VALIDATION_PAIRS_PATH)
+    pairing.write(val_capped, pairing.VALIDATION_PAIRS_PATH)
     print(f"wrote {pairing.FIT_PAIRS_PATH} and {pairing.VALIDATION_PAIRS_PATH}")
 
     tokenizer = AutoTokenizer.from_pretrained(scorer.WEIGHTS_DIR)
