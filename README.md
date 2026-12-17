@@ -5,8 +5,9 @@ query-reward answers a question about cash-register sales by having a language m
 ## Result in brief
 
 - The scorer ranks 96.5% of held-out pairs correctly: 100% on missing filter, wrong aggregation, unsafe and misjoined, and 87% on wrong filter, the type that requires reading the question.
-- On the generator's own candidates, the scorer selects worse than taking the first candidate: 94% against 100% at default effort, 84% against 96% at low effort.
-- Of the 11 questions it lost across both recordings, 8 are queries that return the correct values with an extra id column, which the strict comparison counts as wrong. One was a reply that opened with a line of prose and no code fence, so it did not run. The other two round the average sale to whole cents.
+- On the generator's own candidates, the scorer selects worse than taking the first candidate on all three recordings: 94% against 100% at default effort, 84% against 96% at low effort, and 92% against 98% with reworded questions.
+- Of the 11 questions it lost across the first two recordings, 8 are queries that return the correct values with an extra id column, which the strict comparison counts as wrong. One was a reply that opened with a line of prose and no code fence, so it did not run. The other two round the average sale to whole cents.
+- With the held-out questions reworded conversationally, scorer accuracy is 92.4%. Wrong filter holds at 88%. Wrong aggregation falls to 86% and unsafe to 91%.
 - The likely cause is distribution shift: the scorer was trained only on queries in the templates' style and was used on the generator's. This has not been tested directly.
 
 ## Run it
@@ -69,7 +70,25 @@ first-candidate accuracy: 96.0% (48/50)
 any-of-8 accuracy: 100.0% (50/50)
 ```
 
-The same two reference numbers for the low-effort recording: the first candidate as generated, and at least one correct candidate among the eight. Scorer accuracy does not change between recordings because it is measured on the dataset's pairs.
+The same two reference numbers for the low-effort recording: the first candidate as generated, and at least one correct candidate among the eight. Scorer accuracy is the same for these two recordings because it is measured on the dataset's pairs with the original questions.
+
+`python run_evals.py --n 50 --recording data/candidates-rephrased.jsonl`:
+
+```
+evaluated questions: 50 of 54 held-out (seed 2025), 8 candidates each
+scorer accuracy: 92.4% (340/368) of pairs
+  missing_filter     100.0% (72/72)
+  wrong_aggregation  86.0% (43/50)
+  unsafe             91.0% (81/89)
+  misjoined          98.2% (56/57)
+  wrong_filter       88.0% (88/100)
+execution: 50 ran, 0 failed
+end-to-end accuracy: 92.0% (46/50)
+first-candidate accuracy: 98.0% (49/50)
+any-of-8 accuracy: 100.0% (50/50)
+```
+
+The 54 held-out questions reworded conversationally by claude-haiku-5-5 and read and approved by hand (`data/rephrased_questions.jsonl`), dates still explicit, with the same correct queries; the scorer was not retrained. The scorer is given the reworded question, for the dataset's pairs and for selection, so scorer accuracy here measures it on the reworded questions.
 
 ## Where each deliverable is
 
@@ -82,7 +101,7 @@ The same two reference numbers for the low-effort recording: the first candidate
 | Trained weights | release asset `query-reward-weights.tar`, sha256 `ee5616f1f0854c58469b2768d96585c4a28047cd036f0e7c81c9a13865a4c06a`, fetched by `src/query_reward/scorer.py` |
 | Scorer | `src/query_reward/scorer.py`: `score(question, query)`, and `compare(question, a, b)` returning A or B |
 | Agent code | `src/query_reward/agent.py`; `python -m query_reward ask "<question>"` |
-| Recorded candidates | `data/candidates.jsonl`; `data/candidates-effort-low.jsonl` for comparison |
+| Recorded candidates | `data/candidates.jsonl`; `data/candidates-effort-low.jsonl` for comparison; `data/candidates-rephrased.jsonl`, for the questions in `data/rephrased_questions.jsonl` |
 | Evaluation | `python run_evals.py --n 50` (`src/query_reward/evals.py`) |
 | Evaluation summary | Results, above |
 | Tests | `python -m unittest discover -s tests`; the two required are in `tests/test_scorer.py` |
@@ -104,6 +123,7 @@ Where the build differs from the plan:
 - A fifth failure type, wrong filter: the correct query for a different day, month or register. It is valid SQL and wrong only for the question asked; without it, a scorer could rank every other wrong query correctly without reading the question.
 - Two reference numbers beside end-to-end accuracy: first-candidate accuracy, the result with no scorer, which a scorer that selects badly falls below; and any-of-N accuracy, which no scorer can exceed.
 - Scorer accuracy per failure type, because most pairs can be ranked without reading the question and the overall figure would hide a scorer that fails on the ones that cannot.
+- A second evaluation on the same held-out questions reworded conversationally. The template questions are more exact than natural language, so the first evaluation could not show how the scorer handles a change of wording.
 
 The optional bonus items were not attempted.
 
@@ -114,11 +134,13 @@ The optional bonus items were not attempted.
 - Retraining does not reproduce the shipped weights exactly: training on the CPU is not bit-exact.
 - Scores compare only within one question.
 - The scorer was not tested against logical errors from the generator, because at default effort the generator made none.
+- Questions use explicit dates; relative dates such as "last month" were not tested.
 
 ## What comes next
 
 - Test the scorer on the generator's own queries with one known defect each.
 - Train on the generator's candidates, with wrong queries in the same style.
+- Resolve relative dates to explicit ones before generating and scoring.
 
 ## Earlier run
 
